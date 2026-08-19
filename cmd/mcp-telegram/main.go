@@ -3,19 +3,19 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
-	"github.com/Prgebish/mcp-telegram/internal/acl"
-	"github.com/Prgebish/mcp-telegram/internal/config"
-	"github.com/Prgebish/mcp-telegram/internal/ratelimit"
-	tgclient "github.com/Prgebish/mcp-telegram/internal/telegram"
-	"github.com/Prgebish/mcp-telegram/internal/tools"
+	"github.com/cicwak/mcp-telegram/internal/acl"
+	"github.com/cicwak/mcp-telegram/internal/config"
+	"github.com/cicwak/mcp-telegram/internal/ratelimit"
+	tgclient "github.com/cicwak/mcp-telegram/internal/telegram"
+	"github.com/cicwak/mcp-telegram/internal/tools"
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
@@ -35,6 +35,8 @@ func main() {
 		runAuth()
 	case "serve":
 		runServe()
+	case "folders":
+		runFolders()
 	case "--config":
 		// Backward compat: ./mcp-telegram --config path
 		os.Args = append([]string{os.Args[0], "serve"}, os.Args[1:]...)
@@ -51,7 +53,8 @@ func main() {
 func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   mcp-telegram auth  --config config.yaml   Authenticate with Telegram
-  mcp-telegram serve --config config.yaml   Start MCP server (default)`)
+  mcp-telegram folders --config config.yaml List Telegram folder IDs
+  mcp-telegram serve --config config.yaml   Start read-only MCP server`)
 }
 
 // --- auth command ---
@@ -70,9 +73,8 @@ func runAuth() {
 		os.Exit(1)
 	}
 
-	sessionDir := filepath.Dir(tgCfg.SessionPath)
-	if err := os.MkdirAll(sessionDir, 0700); err != nil {
-		fmt.Fprintf(os.Stderr, "error creating session directory: %v\n", err)
+	if err := config.PrepareSessionPath(tgCfg.SessionPath); err != nil {
+		fmt.Fprintf(os.Stderr, "error securing session path: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -94,9 +96,8 @@ func runAuth() {
 		}
 		if status.Authorized {
 			user := status.User
-			fmt.Printf("Already authenticated as %s %s (@%s)\n", user.FirstName, user.LastName, user.Username)
+			fmt.Printf("Already authenticated as Telegram user:%d\n", user.ID)
 			fmt.Printf("Session: %s\n", tgCfg.SessionPath)
-			_ = os.Chmod(tgCfg.SessionPath, 0600)
 			return nil
 		}
 
@@ -116,7 +117,6 @@ func runAuth() {
 			return err
 		}
 
-		_ = os.Chmod(tgCfg.SessionPath, 0600)
 		fmt.Println("Authentication successful!")
 		fmt.Printf("Session saved to: %s\n", tgCfg.SessionPath)
 		return nil
@@ -181,12 +181,6 @@ func runServe() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	checker, err := acl.NewChecker(cfg.ACL)
-	if err != nil {
-		logger.Error("failed to initialize ACL", "error", err)
-		os.Exit(1)
-	}
-
 	limiter := ratelimit.New(cfg.Limits.Rate)
 
 	client := tgclient.New(cfg.Telegram, limiter)
@@ -198,9 +192,23 @@ func runServe() {
 	defer client.Stop()
 	logger.Info("connected to Telegram")
 
+	folderRules, err := acl.RulesFromFolders(ctx, client.API(), cfg.ACL.FolderIDs)
+	if err != nil {
+		logger.Error("failed to resolve folder ACL", "error", err)
+		os.Exit(1)
+	}
+	effectiveACL := cfg.ACL
+	effectiveACL.Chats = append(append([]config.ChatRule{}, cfg.ACL.Chats...), folderRules...)
+	checker, err := acl.NewChecker(effectiveACL)
+	if err != nil {
+		logger.Error("failed to initialize ACL", "error", err)
+		os.Exit(1)
+	}
+	logger.Info("ACL initialized", "static_rules", len(cfg.ACL.Chats), "folder_rules", len(folderRules))
+
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-telegram",
-		Version: "0.1.0",
+		Version: "0.2.0-hardened.1",
 	}, nil)
 
 	deps := &tools.Deps{
@@ -208,13 +216,44 @@ func runServe() {
 		API:      client.API(),
 		ACL:      checker,
 		Limits:   cfg.Limits,
-		Media:    cfg.Media,
 	}
 	tools.Register(server, deps)
 
 	logger.Info("MCP server starting on stdio")
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		logger.Error("MCP server error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func runFolders() {
+	configPath := findFlag("--config", os.Args[2:])
+	if configPath == "" {
+		fmt.Fprintln(os.Stderr, "error: --config flag is required")
+		os.Exit(1)
+	}
+	tgCfg, err := config.LoadTelegram(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	client := tgclient.New(*tgCfg, nil)
+	if err := client.Start(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer client.Stop()
+	infos, err := acl.ListFolders(ctx, client.API())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(true)
+	if err := encoder.Encode(infos); err != nil {
+		fmt.Fprintf(os.Stderr, "error: encode folders: %v\n", err)
 		os.Exit(1)
 	}
 }

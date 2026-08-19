@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Prgebish/mcp-telegram/internal/acl"
-	"github.com/Prgebish/mcp-telegram/internal/config"
+	"github.com/cicwak/mcp-telegram/internal/acl"
+	"github.com/cicwak/mcp-telegram/internal/config"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,7 +69,7 @@ func errorTgClient(msg string) *tg.Client {
 // --- test helpers ---
 
 func newTestDeps(resolver PeerResolver, api *tg.Client, perms ...config.Permission) *Deps {
-	checker := newTestChecker("@testchat", perms...)
+	checker := newTestChecker("user:100", perms...)
 	return &Deps{
 		Resolver: resolver,
 		API:      api,
@@ -78,7 +78,6 @@ func newTestDeps(resolver PeerResolver, api *tg.Client, perms ...config.Permissi
 			MaxMessagesPerRequest: 50,
 			MaxDialogsPerRequest:  100,
 		},
-		Media: config.MediaConfig{},
 	}
 }
 
@@ -94,7 +93,7 @@ func newTestChecker(match string, perms ...config.Permission) *acl.Checker {
 func newAllowedResolver() *mockResolver {
 	return &mockResolver{
 		peer:     &mockPeer{inputPeer: &tg.InputPeerUser{UserID: 100}},
-		identity: acl.PeerIdentity{Kind: acl.KindUser, ID: 100, Username: "testchat"},
+		identity: acl.PeerIdentity{Kind: acl.KindUser, ID: 100},
 	}
 }
 
@@ -108,7 +107,7 @@ func newChannelResolver() *mockResolver {
 			inputPeer:    &tg.InputPeerChannel{ChannelID: 200},
 			inputChannel: &tg.InputChannel{ChannelID: 200},
 		},
-		identity: acl.PeerIdentity{Kind: acl.KindChannel, ID: 200, Username: "testchat"},
+		identity: acl.PeerIdentity{Kind: acl.KindChannel, ID: 200},
 	}
 }
 

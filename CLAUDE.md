@@ -1,14 +1,14 @@
-# mcp-telegram
+# mcp-telegram hardened fork
 
-MCP-сервер на Go для интеграции Claude Code с Telegram через User API (MTProto). Использует gotd/td и официальный MCP Go SDK.
+Локальный read-only MCP-сервер на Go для Telegram User API (MTProto).
 
 ## Architecture
 
 - `cmd/mcp-telegram/main.go` — точка входа
 - `internal/config` — YAML-конфиг
-- `internal/acl` — ACL-движок (белый список чатов, гранулярные права)
+- `internal/acl` — fail-closed ACL по numeric peer ID и явным Telegram folders
 - `internal/telegram` — долгоживущий Telegram-клиент, peer resolution через peers.Manager
-- `internal/tools` — 6 MCP-инструментов (tg_me, tg_dialogs, tg_history, tg_send, tg_draft, tg_mark_read)
+- `internal/tools` — только tg_dialogs, tg_history и tg_search
 - `internal/ratelimit` — глобальный rate limiter
 
 ## Verification Commands
@@ -26,8 +26,4 @@ go test ./...
 go vet ./...
 ```
 
-## Planning Files
-
-- `task_plan.md` — phases and current status
-- `architecture.md` — detailed module design
-- `features.md` — **ALWAYS CHECK** for implemented behavior and examples
+Write-операции и media transfer нельзя добавлять без отдельного security review.

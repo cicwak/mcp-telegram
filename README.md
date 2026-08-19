@@ -1,168 +1,62 @@
-# mcp-telegram
+# mcp-telegram hardened read-only fork
 
-[![MCP Server](https://img.shields.io/badge/MCP-Server-blue)](https://modelcontextprotocol.io)
-[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](https://go.dev)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+A local stdio MCP server for reading a narrowly selected set of Telegram chats through the Telegram User API (MTProto).
 
-An [MCP](https://modelcontextprotocol.io) server that connects AI assistants like Claude to your **real Telegram account** via the User API (MTProto). Not a bot — Claude reads and sends messages as you.
+This fork is based on upstream commit `93156564670166bdd9ea4d356499bcfc7f0a6ebe` and intentionally removes every write-capable and media-transfer tool. It pins `github.com/gotd/td` to `v0.145.1`.
 
-Built with [gotd/td](https://github.com/gotd/td) and the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk).
+## Exposed tools
 
-> **Telegram API Terms of Service**: This project uses the Telegram User API. You must obtain your own `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org) and comply with the [Telegram API Terms of Service](https://core.telegram.org/api/terms). Misuse of the User API (spam, bulk messaging, scraping) may result in your account being banned. You are solely responsible for how you use this tool.
+Only these tools are registered:
 
-## Contents
+| Tool | Operation |
+|---|---|
+| `tg_dialogs` | List dialogs allowed by the ACL |
+| `tg_history` | Read text history and non-downloadable media labels |
+| `tg_search` | Search text inside one allowed chat |
 
-- [Features](#features)
-- [What you can do with it](#what-you-can-do-with-it)
-- [How it compares to chaindead/telegram-mcp](#how-it-compares-to-chaindeadtelegram-mcp)
-- [Quick start](#quick-start)
-- [Client configuration](#client-configuration)
-- [Configuration reference](#configuration)
-- [Security](#security)
+The source files for send, forward, draft, mark-read, account-info, media upload, and media download were removed. Telegram text, names, and titles returned to MCP are wrapped in an explicit untrusted-content fence; embedded fence markers are neutralized.
 
----
+## Security model
 
-## Features
+- Default deny: no peer is accessible without a resolved ACL rule.
+- Numeric identities only: `user:ID`, `chat:ID`, and `channel:ID`. Usernames and phone numbers are rejected.
+- Telegram folders are resolved to an immutable startup snapshot. Restart the server after changing a folder.
+- Folder ACLs accept only peers explicitly present in a folder's pinned/include lists. Folders using dynamic categories such as all contacts, bots, groups, or channels are rejected fail-closed.
+- Folder exclusions are subtracted from the allowlist.
+- Missing and empty configured folders prevent startup.
+- Config is parsed strictly: unknown fields, removed media settings, and permissions other than `read` are rejected.
+- The config file must be `0600` or stricter and its directory `0700` or stricter. Symlinked config/session files are rejected.
+- The session directory and file are tightened to `0700` and `0600`.
+- MCP uses local stdio. Project code contains no telemetry, webhook, analytics, or general HTTP client.
 
-| Tool | What it does | Required permission |
-|------|-------------|---------------------|
-| `tg_me` | Returns current account info | — |
-| `tg_dialogs` | Lists dialogs visible to the ACL whitelist | — |
-| `tg_history` | Fetches message history with pagination, date filtering, and media download | `read` |
-| `tg_search` | Searches messages in a chat by text query, with optional sender filter | `read` |
-| `tg_send` | Sends a text message or file, with optional reply-to | `send` |
-| `tg_forward` | Forwards messages from one chat to another | `read` + `send` |
-| `tg_draft` | Saves a draft message (does not send) | `draft` |
-| `tg_mark_read` | Marks a chat as read | `mark_read` |
+The unavoidable outbound connection is MTProto traffic to Telegram. MCP clients can receive the Telegram content returned by tools; their own storage and provider policies remain outside this server's boundary.
 
-**Additional capabilities:**
+## Build from the reviewed source
 
-- File and photo sending
-- Forward messages between chats
-- Reply to specific messages
-- Download photos and documents from message history
-- Filter history by date range (`since` / `until`)
-- Typed peer references (`user:ID`, `chat:ID`, `channel:ID`) to prevent ID collisions
-- Lazy peer resolution — avoids `FLOOD_WAIT` errors at startup
-- Global rate limiting at the RPC level
-
-## What you can do with it
-
-Once connected, you can ask your AI assistant things like:
-
-**Catch up on messages**
-- "Check my unread Telegram messages and give me a summary"
-- "What did @alice write in the last 24 hours?"
-- "Show me messages from the Dev Team chat since Monday"
-
-**Reply and communicate**
-- "Draft a response to the last message from @bob — don't send it yet"
-- "Send 'sounds good, let's meet at 3pm' to @alice"
-- "Reply to message 1234 in the project chat with my feedback"
-
-**Manage your inbox**
-- "Mark all read in the news channel"
-- "Which of my whitelisted chats have unread messages?"
-- "Download the photos from today's messages in the design chat"
-
-**Research and analyze**
-- "Find all messages mentioning the deployment in the last week"
-- "Summarize the discussion in the team chat from yesterday"
-- "What files were shared in the project channel this month?"
-
----
-
-## How it compares to chaindead/telegram-mcp
-
-| | mcp-telegram | chaindead/telegram-mcp |
-|---|---|---|
-| Access control | Default-deny ACL whitelist with granular per-chat permissions | Full access to all chats |
-| Peer addressing | Typed references (`user:ID`, `chat:ID`, `channel:ID`) | Numeric IDs only (collision-prone) |
-| Configuration | YAML config with environment variable expansion | CLI flags |
-| Startup safety | Lazy peer resolution (no bulk API calls) | Eager resolution (FLOOD_WAIT risk) |
-| Rate limiting | Built-in token bucket middleware | None |
-| File support | Send files, photos; download media from history | Text only |
-| Reply support | Yes | No |
-| Date filtering | Yes | No |
-
----
-
-## Quick start
-
-### Prerequisites
-
-- Go 1.26+
-- A Telegram account
-- API credentials from [my.telegram.org](https://my.telegram.org) (`api_id` and `api_hash`)
-
-### Install
-
-**Homebrew (macOS / Linux):**
+Prerequisites: Go 1.26+, a Telegram account, and credentials from [my.telegram.org](https://my.telegram.org).
 
 ```bash
-brew install Prgebish/tap/mcp-telegram
-```
-
-**NPX (no install needed):**
-
-```bash
-npx @prgebish/mcp-telegram serve --config config.yaml
-```
-
-**Pre-built binaries (macOS / Linux / Windows):**
-
-Download from [GitHub Releases](https://github.com/Prgebish/mcp-telegram/releases).
-
-**Go install:**
-
-```bash
-go install github.com/Prgebish/mcp-telegram/cmd/mcp-telegram@latest
-```
-
-**From source:**
-
-```bash
-git clone https://github.com/Prgebish/mcp-telegram.git
+git clone https://github.com/cicwak/mcp-telegram.git
 cd mcp-telegram
-go build ./cmd/mcp-telegram
+git checkout <reviewed-commit-sha>
+go mod verify
+go test ./...
+CGO_ENABLED=0 go build -trimpath -buildvcs=true -o mcp-telegram ./cmd/mcp-telegram
+shasum -a 256 mcp-telegram
 ```
 
-This produces `mcp-telegram` (or `mcp-telegram.exe` on Windows) in the current directory.
+Do not use an installer that downloads an unverified release binary. Build the reviewed commit locally and compare the saved SHA-256 checksum before use.
 
-### Authenticate
+## Configure
 
-Run the auth command once to create a session file. You will be prompted for your phone number, the login code, and (if enabled) your 2FA password.
-
-**macOS / Linux:**
+Create a dedicated directory and private config:
 
 ```bash
-export TG_APP_ID=12345
-export TG_API_HASH="your_api_hash"
-
-mcp-telegram auth --config config.yaml
+install -d -m 0700 ~/.config/mcp-telegram
+install -m 0600 config.example.yaml ~/.config/mcp-telegram/config.yaml
 ```
 
-**Windows (PowerShell):**
-
-```powershell
-$env:TG_APP_ID = "12345"
-$env:TG_API_HASH = "your_api_hash"
-
-mcp-telegram.exe auth --config config.yaml
-```
-
-**Windows (cmd):**
-
-```cmd
-set TG_APP_ID=12345
-set TG_API_HASH=your_api_hash
-
-mcp-telegram.exe auth --config config.yaml
-```
-
-### Configure
-
-Create a `config.yaml`:
+Edit the local file:
 
 ```yaml
 telegram:
@@ -171,13 +65,13 @@ telegram:
   session_path: ~/.config/mcp-telegram/session.json
 
 acl:
+  # Set after running the `folders` command below.
+  folder_ids: [2]
+
+  # Optional numeric additions outside the folder.
   chats:
-    - match: "@username"
-      permissions: [read, draft, mark_read]
-    - match: "user:123456789"
-      permissions: [read, send]
     - match: "channel:2225853048"
-      permissions: [read, mark_read]
+      permissions: [read]
 
 limits:
   max_messages_per_request: 50
@@ -188,28 +82,37 @@ limits:
 
 logging:
   level: info
+  file: ""
 ```
 
-Environment variables in `${...}` syntax are expanded at load time.
+Environment variables in `${...}` syntax are expanded when the config is loaded. Avoid putting credentials in command-line arguments.
 
-### Client configuration
+## Authenticate and choose a folder
 
-The server communicates over stdio — your MCP client starts and manages the process.
-
-**Claude Code** (CLI — add via command):
+Run authentication in a private local terminal:
 
 ```bash
-claude mcp add telegram -- /path/to/mcp-telegram serve --config /path/to/config.yaml
+export TG_APP_ID=12345
+export TG_API_HASH='your_api_hash'
+mcp-telegram auth --config ~/.config/mcp-telegram/config.yaml
 ```
 
-**Claude Desktop / Claude Code** (`~/.claude.json` or `claude_desktop_config.json`):
+List folder IDs after authentication:
+
+```bash
+mcp-telegram folders --config ~/.config/mcp-telegram/config.yaml
+```
+
+The command prints JSON objects with `ID`, title, explicit peer count, and whether the folder is dynamic. Put the chosen numeric `ID` in `acl.folder_ids`. A dynamic folder is shown for diagnosis but cannot be used as an ACL. Create a Telegram folder containing only explicitly included chats if needed.
+
+## MCP client configuration
 
 ```json
 {
   "mcpServers": {
-    "telegram": {
-      "command": "/path/to/mcp-telegram",
-      "args": ["serve", "--config", "/path/to/config.yaml"],
+    "telegram-readonly": {
+      "command": "/absolute/path/to/mcp-telegram",
+      "args": ["serve", "--config", "/absolute/path/to/config.yaml"],
       "env": {
         "TG_APP_ID": "12345",
         "TG_API_HASH": "your_api_hash"
@@ -219,83 +122,8 @@ claude mcp add telegram -- /path/to/mcp-telegram serve --config /path/to/config.
 }
 ```
 
-**Cursor** (Settings > MCP Servers > Add):
-
-```json
-{
-  "telegram": {
-    "command": "/path/to/mcp-telegram",
-    "args": ["serve", "--config", "/path/to/config.yaml"],
-    "env": {
-      "TG_APP_ID": "12345",
-      "TG_API_HASH": "your_api_hash"
-    }
-  }
-}
-```
-
----
-
-## Configuration
-
-### ACL
-
-The ACL is **default-deny**. Only chats explicitly listed in `acl.chats` are accessible, and only with the permissions you specify.
-
-Supported match patterns:
-
-| Pattern | Example | Description |
-|---------|---------|-------------|
-| `@username` | `@johndoe` | Match by Telegram username (case-insensitive) |
-| `+phone` | `+79001234567` | Match by phone number |
-| `user:ID` | `user:123456789` | Match a user by numeric ID |
-| `chat:ID` | `chat:987654321` | Match a group chat by numeric ID |
-| `channel:ID` | `channel:2225853048` | Match a channel or supergroup by numeric ID |
-
-Permission types: `read`, `send`, `draft`, `mark_read`.
-
-If the same peer matches multiple rules (e.g. via `@username` and `user:ID`), permissions are merged — they never shadow each other.
-
-### Rate limiting
-
-The `limits.rate` section configures a global token bucket that wraps all Telegram RPC calls:
-
-- `requests_per_second` — sustained rate (default: 2.0)
-- `burst` — maximum burst size (default: 3)
-
-### Media download
-
-```yaml
-media:
-  download: [photo, document, video, voice, audio]
-  directory: ~/telegram-media
-  allowed_upload_dirs:
-    - ~/Documents
-    - ~/Downloads
-```
-
-When configured, `tg_history` will automatically download media files to the specified directory. The `download_to` parameter can override the path, but only to `media.directory` or its subdirectories.
-
-`allowed_upload_dirs` restricts which directories `tg_send` can read files from. File sending is disabled unless this is configured.
-
----
-
-## Security
-
-- **Default-deny ACL** — no chat is accessible unless explicitly whitelisted
-- **Filesystem boundary** — `tg_send` can only read files from `allowed_upload_dirs`; `download_to` is restricted to subdirectories of `media.directory`
-- **Session file permissions** — enforced to `0600` (owner-only read/write)
-- **No secret logging** — API hashes, session tokens, and auth keys are never written to logs
-- **No access hash exposure** — internal Telegram access hashes are stripped from all tool output
-- **Rate limiting** — prevents accidental API abuse
-- **Local timezone** — date filters use your system timezone, not UTC
-
----
+The server refuses to start if folder resolution or ACL validation fails.
 
 ## License
 
 [MIT](LICENSE)
-
----
-
-If you find this project useful, please give it a star — it helps others discover it.

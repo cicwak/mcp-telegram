@@ -4,12 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 
-	"github.com/Prgebish/mcp-telegram/internal/config"
-	"github.com/Prgebish/mcp-telegram/internal/ratelimit"
+	"github.com/cicwak/mcp-telegram/internal/config"
+	"github.com/cicwak/mcp-telegram/internal/ratelimit"
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/peers"
@@ -39,9 +38,8 @@ func New(cfg config.TelegramConfig, limiter *ratelimit.Limiter) *Client {
 }
 
 func (c *Client) Start(ctx context.Context) error {
-	sessionDir := filepath.Dir(c.cfg.SessionPath)
-	if err := os.MkdirAll(sessionDir, 0700); err != nil {
-		return fmt.Errorf("create session directory: %w", err)
+	if err := config.PrepareSessionPath(c.cfg.SessionPath); err != nil {
+		return err
 	}
 
 	storage := &session.FileStorage{Path: c.cfg.SessionPath}
@@ -163,4 +161,3 @@ func extractEntities(u tg.UpdatesClass) ([]tg.UserClass, []tg.ChatClass) {
 		return nil, nil
 	}
 }
-

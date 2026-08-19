@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Prgebish/mcp-telegram/internal/acl"
-	"github.com/Prgebish/mcp-telegram/internal/config"
+	"github.com/cicwak/mcp-telegram/internal/acl"
+	"github.com/cicwak/mcp-telegram/internal/config"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 )
@@ -35,7 +35,7 @@ func TestHandleSearch_ResolveError(t *testing.T) {
 }
 
 func TestHandleSearch_ACLDenied(t *testing.T) {
-	deps := newTestDeps(newAllowedResolver(), nil, config.PermSend) // no read
+	deps := newTestDeps(newAllowedResolver(), nil) // no read
 	result := handleSearch(context.Background(), deps, searchInput{Chat: "@testchat", Query: "test"})
 	if !result.IsError {
 		t.Fatal("expected error")
@@ -86,7 +86,7 @@ func TestHandleSearch_FromResolveError(t *testing.T) {
 	callCount := 0
 	resolver := &mockResolver{}
 	resolver.peer = &mockPeer{inputPeer: &tg.InputPeerUser{UserID: 100}}
-	resolver.identity = acl.PeerIdentity{Kind: acl.KindUser, ID: 100, Username: "testchat"}
+	resolver.identity = acl.PeerIdentity{Kind: acl.KindUser, ID: 100}
 
 	dynamicResolver := &dynamicMockResolver{
 		fn: func(_ context.Context, ref string) (Peer, acl.PeerIdentity, error) {

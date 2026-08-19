@@ -6,19 +6,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Prgebish/mcp-telegram/internal/config"
-	"github.com/gotd/td/telegram/downloader"
+	"github.com/cicwak/mcp-telegram/internal/config"
 	"github.com/gotd/td/telegram/message/peer"
 	"github.com/gotd/td/tg"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type searchInput struct {
-	Chat     string `json:"chat" jsonschema:"required,Chat reference: @username, user:ID, chat:ID, or channel:ID"`
+	Chat     string `json:"chat" jsonschema:"required,Numeric chat reference: user:ID, chat:ID, or channel:ID"`
 	Query    string `json:"query" jsonschema:"required,Text to search for"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Max results to return (default from config)"`
 	OffsetID int    `json:"offset_id,omitempty" jsonschema:"Message ID to start from for pagination"`
-	From     string `json:"from,omitempty" jsonschema:"Filter by sender: @username or user:ID"`
+	From     string `json:"from,omitempty" jsonschema:"Filter by sender using numeric user:ID"`
 }
 
 func registerSearch(server *mcp.Server, deps *Deps) {
@@ -102,8 +101,6 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 	}
 
 	entities := peer.NewEntities(usersMap, chatsMap, channelsMap)
-	dl := downloader.NewDownloader()
-
 	var lines []string
 	var lastID int
 	for _, msgClass := range messages {
@@ -116,10 +113,13 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 		ts := time.Unix(int64(msg.Date), 0).In(time.Local).Format("2006-01-02 15:04")
 		text := msg.Message
 		if text == "" {
-			text = formatMedia(ctx, deps, dl, msg, chatPeer.InputPeer())
+			text = mediaLabel(msg.Media, deps.Media.Enabled)
 		} else if msg.Media != nil {
-			mediaText := formatMedia(ctx, deps, dl, msg, chatPeer.InputPeer())
+			mediaText := mediaLabel(msg.Media, deps.Media.Enabled)
 			text += " " + mediaText
+		}
+		if links := formatMessageLinks(msg); links != "" {
+			text += " " + links
 		}
 
 		lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, from, ts, text))
@@ -141,7 +141,7 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
-			&mcp.TextContent{Text: out},
+			&mcp.TextContent{Text: fenceTelegramData(out)},
 		},
 	}
 }

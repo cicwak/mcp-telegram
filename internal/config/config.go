@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,7 +26,8 @@ type TelegramConfig struct {
 }
 
 type ACLConfig struct {
-	Chats []ChatRule `yaml:"chats"`
+	FolderIDs []int      `yaml:"folder_ids"`
+	Chats     []ChatRule `yaml:"chats"`
 }
 
 type ChatRule struct {
@@ -34,10 +38,7 @@ type ChatRule struct {
 type Permission string
 
 const (
-	PermRead     Permission = "read"
-	PermSend     Permission = "send"
-	PermDraft    Permission = "draft"
-	PermMarkRead Permission = "mark_read"
+	PermRead Permission = "read"
 )
 
 type LimitsConfig struct {
@@ -52,18 +53,43 @@ type RateConfig struct {
 }
 
 type MediaConfig struct {
-	Download          []string `yaml:"download"`            // media types to auto-download: photo, document, video, voice, audio
-	Directory         string   `yaml:"directory"`           // where to save downloaded media
-	AllowedUploadDirs []string `yaml:"allowed_upload_dirs"` // directories from which tg_send can read files
+	Enabled                  bool     `yaml:"enabled"`
+	MaxDownloadBytes         int64    `yaml:"max_download_bytes"`
+	AllowedMIMETypes         []string `yaml:"allowed_mime_types"`
+	AllowDiskWrite           bool     `yaml:"allow_disk_write"`
+	MaxExplicitDownloadBytes int64    `yaml:"max_explicit_download_bytes"`
+	AllowedDownloadDirs      []string `yaml:"allowed_download_dirs"`
 }
 
-func (m *MediaConfig) ShouldDownload(mediaType string) bool {
-	for _, t := range m.Download {
-		if t == mediaType {
-			return true
-		}
-	}
-	return false
+const HardMaxDownloadBytes int64 = 25 * 1024 * 1024
+const HardMaxExplicitDownloadBytes int64 = 4 * 1024 * 1024 * 1024
+
+var DefaultAllowedMIMETypes = []string{
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+	"image/gif",
+	"image/heic",
+	"application/pdf",
+	"text/plain",
+	"text/csv",
+	"application/json",
+	"application/zip",
+	"application/x-7z-compressed",
+	"application/vnd.rar",
+	"application/msword",
+	"application/vnd.ms-excel",
+	"application/vnd.ms-powerpoint",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"audio/mpeg",
+	"audio/ogg",
+	"audio/mp4",
+	"audio/wav",
+	"video/mp4",
+	"video/webm",
+	"video/quicktime",
 }
 
 type LoggingConfig struct {
@@ -74,7 +100,7 @@ type LoggingConfig struct {
 // LoadTelegram loads only the telegram section from config.
 // Used by the auth command which doesn't need ACL or other settings.
 func LoadTelegram(path string) (*TelegramConfig, error) {
-	data, err := os.ReadFile(path)
+	data, err := readPrivateConfig(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
@@ -82,7 +108,7 @@ func LoadTelegram(path string) (*TelegramConfig, error) {
 	expanded := os.ExpandEnv(string(data))
 
 	var cfg Config
-	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
+	if err := decodeStrict([]byte(expanded), &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
@@ -104,7 +130,7 @@ func LoadTelegram(path string) (*TelegramConfig, error) {
 }
 
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := readPrivateConfig(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
@@ -112,7 +138,7 @@ func Load(path string) (*Config, error) {
 	expanded := os.ExpandEnv(string(data))
 
 	var cfg Config
-	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
+	if err := decodeStrict([]byte(expanded), &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
@@ -147,19 +173,24 @@ func applyDefaults(cfg *Config) {
 	if cfg.Logging.Level == "" {
 		cfg.Logging.Level = "info"
 	}
-	if cfg.Media.Directory != "" {
-		cfg.Media.Directory = expandTilde(cfg.Media.Directory)
-	}
-	for i, dir := range cfg.Media.AllowedUploadDirs {
-		cfg.Media.AllowedUploadDirs[i] = expandTilde(dir)
+	if cfg.Media.Enabled {
+		if cfg.Media.MaxDownloadBytes == 0 {
+			cfg.Media.MaxDownloadBytes = 10 * 1024 * 1024
+		}
+		if len(cfg.Media.AllowedMIMETypes) == 0 {
+			cfg.Media.AllowedMIMETypes = append([]string(nil), DefaultAllowedMIMETypes...)
+		}
+		if cfg.Media.AllowDiskWrite && cfg.Media.MaxExplicitDownloadBytes == 0 {
+			cfg.Media.MaxExplicitDownloadBytes = 2 * 1024 * 1024 * 1024
+		}
+		for i, dir := range cfg.Media.AllowedDownloadDirs {
+			cfg.Media.AllowedDownloadDirs[i] = expandTilde(dir)
+		}
 	}
 }
 
 var validPermissions = map[Permission]bool{
-	PermRead:     true,
-	PermSend:     true,
-	PermDraft:    true,
-	PermMarkRead: true,
+	PermRead: true,
 }
 
 var validLogLevels = map[string]bool{
@@ -176,15 +207,25 @@ func validate(cfg *Config) error {
 	if cfg.Telegram.APIHash == "" {
 		return fmt.Errorf("telegram.api_hash is required")
 	}
-	if len(cfg.ACL.Chats) == 0 {
-		return fmt.Errorf("acl.chats must contain at least one entry")
+	if len(cfg.ACL.Chats) == 0 && len(cfg.ACL.FolderIDs) == 0 {
+		return fmt.Errorf("acl must contain at least one numeric chat rule or folder ID")
+	}
+	seenFolders := make(map[int]struct{}, len(cfg.ACL.FolderIDs))
+	for i, id := range cfg.ACL.FolderIDs {
+		if id <= 0 {
+			return fmt.Errorf("acl.folder_ids[%d] must be a positive Telegram folder ID", i)
+		}
+		if _, exists := seenFolders[id]; exists {
+			return fmt.Errorf("acl.folder_ids[%d]: duplicate folder ID %d", i, id)
+		}
+		seenFolders[id] = struct{}{}
 	}
 	for i, rule := range cfg.ACL.Chats {
 		if rule.Match == "" {
 			return fmt.Errorf("acl.chats[%d].match is required", i)
 		}
 		if !isValidMatch(rule.Match) {
-			return fmt.Errorf("acl.chats[%d].match %q: must start with @, +, or be user:/chat:/channel: prefixed", i, rule.Match)
+			return fmt.Errorf("acl.chats[%d].match %q: must be user:/chat:/channel: followed by a positive numeric ID", i, rule.Match)
 		}
 		if len(rule.Permissions) == 0 {
 			return fmt.Errorf("acl.chats[%d].permissions must not be empty", i)
@@ -210,18 +251,48 @@ func validate(cfg *Config) error {
 	if cfg.Limits.Rate.Burst <= 0 {
 		return fmt.Errorf("limits.rate.burst must be positive")
 	}
-	validMediaTypes := map[string]bool{
-		"photo": true, "document": true, "video": true, "voice": true, "audio": true,
-	}
-	for _, mt := range cfg.Media.Download {
-		if !validMediaTypes[mt] {
-			return fmt.Errorf("media.download: unknown media type %q (valid: photo, document, video, voice, audio)", mt)
+	if cfg.Media.Enabled {
+		if cfg.Media.MaxDownloadBytes <= 0 || cfg.Media.MaxDownloadBytes > HardMaxDownloadBytes {
+			return fmt.Errorf("media.max_download_bytes must be between 1 and %d", HardMaxDownloadBytes)
+		}
+		if len(cfg.Media.AllowedMIMETypes) == 0 {
+			return fmt.Errorf("media.allowed_mime_types must not be empty")
+		}
+		for i, mimeType := range cfg.Media.AllowedMIMETypes {
+			if !isSafeMIMEPattern(mimeType) {
+				return fmt.Errorf("media.allowed_mime_types[%d] %q is not an exact lowercase MIME type", i, mimeType)
+			}
+		}
+		if cfg.Media.AllowDiskWrite {
+			if cfg.Media.MaxExplicitDownloadBytes < cfg.Media.MaxDownloadBytes || cfg.Media.MaxExplicitDownloadBytes > HardMaxExplicitDownloadBytes {
+				return fmt.Errorf("media.max_explicit_download_bytes must be between max_download_bytes and %d", HardMaxExplicitDownloadBytes)
+			}
+			if len(cfg.Media.AllowedDownloadDirs) == 0 {
+				return fmt.Errorf("media.allowed_download_dirs must not be empty when disk writes are enabled")
+			}
+			home, _ := os.UserHomeDir()
+			for i, dir := range cfg.Media.AllowedDownloadDirs {
+				clean := filepath.Clean(dir)
+				if !filepath.IsAbs(clean) || clean == string(filepath.Separator) || clean == filepath.Clean(home) {
+					return fmt.Errorf("media.allowed_download_dirs[%d] must be an absolute narrow subdirectory, not root or the home directory", i)
+				}
+			}
 		}
 	}
-	if len(cfg.Media.Download) > 0 && cfg.Media.Directory == "" {
-		return fmt.Errorf("media.directory is required when media.download is set")
-	}
 	return nil
+}
+
+func isSafeMIMEPattern(value string) bool {
+	if value == "" || value != strings.ToLower(value) || strings.Count(value, "/") != 1 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || strings.ContainsRune("!#$&^_.+-/", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func expandTilde(path string) string {
@@ -236,13 +307,77 @@ func expandTilde(path string) string {
 }
 
 func isValidMatch(m string) bool {
-	if strings.HasPrefix(m, "@") || strings.HasPrefix(m, "+") {
-		return len(m) > 1
-	}
 	for _, prefix := range []string{"user:", "chat:", "channel:"} {
 		if strings.HasPrefix(m, prefix) {
-			return len(m) > len(prefix)
+			id, err := strconv.ParseInt(m[len(prefix):], 10, 64)
+			return err == nil && id > 0
 		}
 	}
 	return false
+}
+
+func readPrivateConfig(path string) ([]byte, error) {
+	parent, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("inspect config directory: %w", err)
+	}
+	if parent.Mode()&os.ModeSymlink != 0 || !parent.IsDir() {
+		return nil, fmt.Errorf("config directory must be a real directory, not a symlink")
+	}
+	if parent.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("config directory permissions must be 0700 or stricter (current: %04o)", parent.Mode().Perm())
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("config must be a regular file, not a symlink")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("config permissions must be 0600 or stricter (current: %04o)", info.Mode().Perm())
+	}
+	// #nosec G304 -- the operator explicitly selects this path; the private
+	// parent directory, regular-file type, mode, and symlink status are checked.
+	return os.ReadFile(path)
+}
+
+// PrepareSessionPath creates or tightens the dedicated session directory and
+// rejects symlinks or non-regular existing session files.
+func PrepareSessionPath(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("create session directory: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect session directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("session directory must be a real directory, not a symlink")
+	}
+	// #nosec G302 -- 0700 is the required owner-only directory mode.
+	if err := os.Chmod(dir, 0700); err != nil {
+		return fmt.Errorf("secure session directory: %w", err)
+	}
+	info, err = os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect session file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("session path must be a regular file, not a symlink")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("secure session file: %w", err)
+	}
+	return nil
+}
+
+func decodeStrict(data []byte, dst any) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	return decoder.Decode(dst)
 }

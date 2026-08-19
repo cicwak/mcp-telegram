@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Prgebish/mcp-telegram/internal/acl"
+	"github.com/cicwak/mcp-telegram/internal/acl"
 	"github.com/gotd/td/telegram/peers"
 )
 
@@ -14,29 +14,6 @@ func (c *Client) ResolvePeerForTool(ctx context.Context, ref string) (peers.Peer
 	pm := c.Peers()
 
 	switch {
-	case strings.HasPrefix(ref, "@"):
-		domain := ref[1:]
-		peer, err := pm.Resolve(ctx, domain)
-		if err != nil {
-			return nil, acl.PeerIdentity{}, fmt.Errorf("resolve @%s: %w", domain, err)
-		}
-		identity := PeerToIdentity(peer)
-		return peer, identity, nil
-
-	case strings.HasPrefix(ref, "+"):
-		peer, err := pm.ResolvePhone(ctx, ref)
-		if err != nil {
-			return nil, acl.PeerIdentity{}, fmt.Errorf("resolve phone %s: %w", ref, err)
-		}
-		identity := PeerToIdentity(peer)
-		// Don't overwrite Phone from Raw() — it's already set by
-		// PeerToIdentity and is the canonical form from Telegram.
-		// If Raw() didn't have a phone, set it from the ref.
-		if identity.Phone == "" {
-			identity.Phone = ref
-		}
-		return peer, identity, nil
-
 	case strings.HasPrefix(ref, "user:"):
 		id, err := strconv.ParseInt(ref[5:], 10, 64)
 		if err != nil {
@@ -74,7 +51,7 @@ func (c *Client) ResolvePeerForTool(ctx context.Context, ref string) (peers.Peer
 		return peer, identity, nil
 
 	default:
-		return nil, acl.PeerIdentity{}, fmt.Errorf("unknown peer reference format %q: use @username, +phone, user:ID, chat:ID, or channel:ID", ref)
+		return nil, acl.PeerIdentity{}, fmt.Errorf("unknown peer reference format %q: use user:ID, chat:ID, or channel:ID", ref)
 	}
 }
 
@@ -83,20 +60,13 @@ func PeerToIdentity(peer peers.Peer) acl.PeerIdentity {
 		ID: peer.ID(),
 	}
 
-	switch p := peer.(type) {
+	switch peer.(type) {
 	case peers.User:
 		identity.Kind = acl.KindUser
-		username, _ := p.Username()
-		identity.Username = username
-		if phone := p.Raw().Phone; phone != "" {
-			identity.Phone = "+" + phone
-		}
 	case peers.Chat:
 		identity.Kind = acl.KindChat
 	case peers.Channel:
 		identity.Kind = acl.KindChannel
-		username, _ := p.Username()
-		identity.Username = username
 	}
 
 	return identity
@@ -105,16 +75,10 @@ func PeerToIdentity(peer peers.Peer) acl.PeerIdentity {
 func FormatPeerRef(peer peers.Peer) string {
 	switch p := peer.(type) {
 	case peers.User:
-		if username, ok := p.Username(); ok {
-			return "@" + username
-		}
 		return fmt.Sprintf("user:%d", p.ID())
 	case peers.Chat:
 		return fmt.Sprintf("chat:%d", p.ID())
 	case peers.Channel:
-		if username, ok := p.Username(); ok {
-			return "@" + username
-		}
 		return fmt.Sprintf("channel:%d", p.ID())
 	default:
 		return fmt.Sprintf("unknown:%d", peer.ID())

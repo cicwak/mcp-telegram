@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Prgebish/mcp-telegram/internal/acl"
+	"github.com/cicwak/mcp-telegram/internal/acl"
 	"github.com/gotd/td/telegram/message/peer"
 	"github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
@@ -75,7 +75,7 @@ func registerDialogs(server *mcp.Server, deps *Deps) {
 
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: strings.Join(lines, "\n")},
+				&mcp.TextContent{Text: fenceTelegramData(strings.Join(lines, "\n"))},
 			},
 		}, nil, nil
 	})
@@ -91,13 +91,6 @@ func identityFromElem(inputPeer tg.InputPeerClass, entities peer.Entities) (acl.
 		name := fmt.Sprintf("User %d", p.UserID)
 		peerType := "user"
 		if u, ok := entities.User(p.UserID); ok {
-			if u.Username != "" {
-				identity.Username = u.Username
-				ref = "@" + u.Username
-			}
-			if u.Phone != "" {
-				identity.Phone = "+" + u.Phone
-			}
 			name = u.FirstName
 			if u.LastName != "" {
 				name += " " + u.LastName
@@ -123,10 +116,6 @@ func identityFromElem(inputPeer tg.InputPeerClass, entities peer.Entities) (acl.
 		name := fmt.Sprintf("Channel %d", p.ChannelID)
 		peerType := "supergroup"
 		if ch, ok := entities.Channel(p.ChannelID); ok {
-			if ch.Username != "" {
-				identity.Username = ch.Username
-				ref = "@" + ch.Username
-			}
 			name = ch.Title
 			if ch.Broadcast {
 				peerType = "channel"

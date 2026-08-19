@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Prgebish/mcp-telegram/internal/config"
+	"github.com/cicwak/mcp-telegram/internal/config"
 )
 
 type PeerKind int
@@ -17,10 +17,8 @@ const (
 )
 
 type PeerIdentity struct {
-	Kind     PeerKind
-	ID       int64
-	Username string // without @
-	Phone    string // with + prefix
+	Kind PeerKind
+	ID   int64
 }
 
 type compiledRule struct {
@@ -49,9 +47,7 @@ func NewChecker(cfg config.ACLConfig) (*Checker, error) {
 }
 
 // Allowed checks if peer has the given permission.
-// Permissions are merged across all matching rules — if any matching rule
-// grants the permission, it is allowed. This avoids shadowing when the same
-// peer is referenced by multiple matchers (@username, +phone, user:ID).
+// Permissions are merged across all matching numeric rules.
 func (c *Checker) Allowed(peer PeerIdentity, perm config.Permission) bool {
 	for _, rule := range c.rules {
 		if rule.matcher(peer) && rule.perms[perm] {
@@ -70,33 +66,10 @@ func (c *Checker) MatchesAny(peer PeerIdentity) bool {
 	return false
 }
 
-// normalizePhone strips everything except + and digits.
-func normalizePhone(phone string) string {
-	var b strings.Builder
-	for _, r := range phone {
-		if r == '+' || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
 func compileMatcher(match string) (func(PeerIdentity) bool, error) {
 	switch {
-	case strings.HasPrefix(match, "@"):
-		username := strings.ToLower(match[1:])
-		return func(p PeerIdentity) bool {
-			return strings.EqualFold(p.Username, username)
-		}, nil
-
-	case strings.HasPrefix(match, "+"):
-		normalized := normalizePhone(match)
-		return func(p PeerIdentity) bool {
-			return normalizePhone(p.Phone) == normalized
-		}, nil
-
 	case strings.HasPrefix(match, "user:"):
-		id, err := strconv.ParseInt(match[5:], 10, 64)
+		id, err := positiveID(match[5:])
 		if err != nil {
 			return nil, fmt.Errorf("invalid user ID in %q: %w", match, err)
 		}
@@ -105,7 +78,7 @@ func compileMatcher(match string) (func(PeerIdentity) bool, error) {
 		}, nil
 
 	case strings.HasPrefix(match, "chat:"):
-		id, err := strconv.ParseInt(match[5:], 10, 64)
+		id, err := positiveID(match[5:])
 		if err != nil {
 			return nil, fmt.Errorf("invalid chat ID in %q: %w", match, err)
 		}
@@ -114,7 +87,7 @@ func compileMatcher(match string) (func(PeerIdentity) bool, error) {
 		}, nil
 
 	case strings.HasPrefix(match, "channel:"):
-		id, err := strconv.ParseInt(match[8:], 10, 64)
+		id, err := positiveID(match[8:])
 		if err != nil {
 			return nil, fmt.Errorf("invalid channel ID in %q: %w", match, err)
 		}
@@ -125,4 +98,15 @@ func compileMatcher(match string) (func(PeerIdentity) bool, error) {
 	default:
 		return nil, fmt.Errorf("unknown match format %q", match)
 	}
+}
+
+func positiveID(value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if id <= 0 {
+		return 0, fmt.Errorf("must be positive")
+	}
+	return id, nil
 }

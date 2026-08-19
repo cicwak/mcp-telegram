@@ -4,15 +4,18 @@ telegram:
   session_path: ~/.config/mcp-telegram/session.json
 
 acl:
+  # Numeric Telegram folder IDs. Run `mcp-telegram folders --config config.yaml`
+  # after authentication to list them. Only explicit folder peers are accepted.
+  folder_ids: [2]
+
+  # Optional additional numeric peers.
   chats:
-    - match: "@username"
-      permissions: [read, draft, mark_read]
     - match: "user:123456789"
       permissions: [read]
     - match: "chat:4626931529"
       permissions: [read]
     - match: "channel:2225853048"
-      permissions: [read, mark_read]
+      permissions: [read]
 
 limits:
   max_messages_per_request: 50
@@ -22,11 +25,15 @@ limits:
     burst: 3
 
 media:
-  # download: [photo, document, video, voice, audio]
-  # directory: ~/telegram-media
-  # allowed_upload_dirs:
-  #   - ~/Documents
-  #   - ~/Downloads
+  enabled: true
+  max_download_bytes: 10485760
+  allow_disk_write: true
+  max_explicit_download_bytes: 2147483648
+  allowed_download_dirs:
+    - ~/Documents/projects
+    - ~/Downloads
+  # Optional exact MIME allowlist. Omit to use conservative defaults.
+  # allowed_mime_types: [image/jpeg, image/png, application/pdf, text/plain]
 
 logging:
   level: info

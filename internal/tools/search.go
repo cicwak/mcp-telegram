@@ -113,10 +113,13 @@ func handleSearch(ctx context.Context, deps *Deps, input searchInput) *mcp.CallT
 		ts := time.Unix(int64(msg.Date), 0).In(time.Local).Format("2006-01-02 15:04")
 		text := msg.Message
 		if text == "" {
-			text = mediaLabel(msg.Media)
+			text = mediaLabel(msg.Media, deps.Media.Enabled)
 		} else if msg.Media != nil {
-			mediaText := mediaLabel(msg.Media)
+			mediaText := mediaLabel(msg.Media, deps.Media.Enabled)
 			text += " " + mediaText
+		}
+		if links := formatMessageLinks(msg); links != "" {
+			text += " " + links
 		}
 
 		lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, from, ts, text))

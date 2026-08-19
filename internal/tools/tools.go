@@ -32,12 +32,16 @@ type Deps struct {
 	API      *tg.Client
 	ACL      *acl.Checker
 	Limits   config.LimitsConfig
+	Media    config.MediaConfig
 }
 
 func Register(server *mcp.Server, deps *Deps) {
 	registerDialogs(server, deps)
 	registerHistory(server, deps)
 	registerSearch(server, deps)
+	if deps.Media.Enabled {
+		registerMedia(server, deps)
+	}
 }
 
 func ptrBool(v bool) *bool {

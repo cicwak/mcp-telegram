@@ -8,7 +8,7 @@
 - `internal/config` — YAML-конфиг
 - `internal/acl` — fail-closed ACL по numeric peer ID и явным Telegram folders
 - `internal/telegram` — долгоживущий Telegram-клиент, peer resolution через peers.Manager
-- `internal/tools` — только tg_dialogs, tg_history и tg_search
+- `internal/tools` — Telegram read-only tools; media retrieval is opt-in and local disk writes are separately gated
 - `internal/ratelimit` — глобальный rate limiter
 
 ## Verification Commands
@@ -26,4 +26,4 @@ go test ./...
 go vet ./...
 ```
 
-Write-операции и media transfer нельзя добавлять без отдельного security review.
+Telegram write-операции нельзя добавлять без отдельного security review. Локальная запись media обязана оставаться allowlisted, no-overwrite и bounded.

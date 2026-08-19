@@ -208,7 +208,7 @@ func runServe() {
 
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-telegram",
-		Version: "0.2.0-hardened.1",
+		Version: "0.3.0-hardened.1",
 	}, nil)
 
 	deps := &tools.Deps{
@@ -216,6 +216,7 @@ func runServe() {
 		API:      client.API(),
 		ACL:      checker,
 		Limits:   cfg.Limits,
+		Media:    cfg.Media,
 	}
 	tools.Register(server, deps)
 

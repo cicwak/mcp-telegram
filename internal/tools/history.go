@@ -95,7 +95,7 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 				continue
 			}
 			text := msg.Message
-			if media := mediaLabel(msg.Media); media != "" {
+			if media := mediaLabel(msg.Media, deps.Media.Enabled); media != "" {
 				if text != "" {
 					text += " "
 				}
@@ -103,6 +103,9 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 			}
 			if text == "" {
 				text = "[empty]"
+			}
+			if links := formatMessageLinks(msg); links != "" {
+				text += " " + links
 			}
 			lines = append(lines, fmt.Sprintf("[%d] %s (%s): %s", msg.ID, resolveFromName(msg, elem.Peer, elem.Entities), msgTime.Format("2006-01-02 15:04"), text))
 			lastID = msg.ID
@@ -121,17 +124,21 @@ func registerHistory(server *mcp.Server, deps *Deps) {
 	})
 }
 
-func mediaLabel(media tg.MessageMediaClass) string {
+func mediaLabel(media tg.MessageMediaClass, enabled bool) string {
+	suffix := "; download disabled"
+	if enabled {
+		suffix = "; use tg_media with this message ID"
+	}
 	switch m := media.(type) {
 	case nil:
 		return ""
 	case *tg.MessageMediaPhoto:
-		return "[photo; download disabled]"
+		return "[photo" + suffix + "]"
 	case *tg.MessageMediaDocument:
 		if doc, ok := m.Document.AsNotEmpty(); ok {
-			return "[" + classifyDocument(doc) + "; download disabled]"
+			return "[" + classifyDocument(doc) + suffix + "]"
 		}
-		return "[document; download disabled]"
+		return "[document" + suffix + "]"
 	case *tg.MessageMediaGeo:
 		return "[location]"
 	case *tg.MessageMediaContact:
@@ -147,7 +154,7 @@ func mediaLabel(media tg.MessageMediaClass) string {
 	case *tg.MessageMediaDice:
 		return "[dice]"
 	default:
-		return "[media; download disabled]"
+		return "[media" + suffix + "]"
 	}
 }
 

@@ -15,6 +15,7 @@ type Config struct {
 	Telegram TelegramConfig `yaml:"telegram"`
 	ACL      ACLConfig      `yaml:"acl"`
 	Limits   LimitsConfig   `yaml:"limits"`
+	Media    MediaConfig    `yaml:"media"`
 	Logging  LoggingConfig  `yaml:"logging"`
 }
 
@@ -49,6 +50,46 @@ type LimitsConfig struct {
 type RateConfig struct {
 	RequestsPerSecond float64 `yaml:"requests_per_second"`
 	Burst             int     `yaml:"burst"`
+}
+
+type MediaConfig struct {
+	Enabled                  bool     `yaml:"enabled"`
+	MaxDownloadBytes         int64    `yaml:"max_download_bytes"`
+	AllowedMIMETypes         []string `yaml:"allowed_mime_types"`
+	AllowDiskWrite           bool     `yaml:"allow_disk_write"`
+	MaxExplicitDownloadBytes int64    `yaml:"max_explicit_download_bytes"`
+	AllowedDownloadDirs      []string `yaml:"allowed_download_dirs"`
+}
+
+const HardMaxDownloadBytes int64 = 25 * 1024 * 1024
+const HardMaxExplicitDownloadBytes int64 = 4 * 1024 * 1024 * 1024
+
+var DefaultAllowedMIMETypes = []string{
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+	"image/gif",
+	"image/heic",
+	"application/pdf",
+	"text/plain",
+	"text/csv",
+	"application/json",
+	"application/zip",
+	"application/x-7z-compressed",
+	"application/vnd.rar",
+	"application/msword",
+	"application/vnd.ms-excel",
+	"application/vnd.ms-powerpoint",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"audio/mpeg",
+	"audio/ogg",
+	"audio/mp4",
+	"audio/wav",
+	"video/mp4",
+	"video/webm",
+	"video/quicktime",
 }
 
 type LoggingConfig struct {
@@ -132,6 +173,20 @@ func applyDefaults(cfg *Config) {
 	if cfg.Logging.Level == "" {
 		cfg.Logging.Level = "info"
 	}
+	if cfg.Media.Enabled {
+		if cfg.Media.MaxDownloadBytes == 0 {
+			cfg.Media.MaxDownloadBytes = 10 * 1024 * 1024
+		}
+		if len(cfg.Media.AllowedMIMETypes) == 0 {
+			cfg.Media.AllowedMIMETypes = append([]string(nil), DefaultAllowedMIMETypes...)
+		}
+		if cfg.Media.AllowDiskWrite && cfg.Media.MaxExplicitDownloadBytes == 0 {
+			cfg.Media.MaxExplicitDownloadBytes = 2 * 1024 * 1024 * 1024
+		}
+		for i, dir := range cfg.Media.AllowedDownloadDirs {
+			cfg.Media.AllowedDownloadDirs[i] = expandTilde(dir)
+		}
+	}
 }
 
 var validPermissions = map[Permission]bool{
@@ -196,7 +251,48 @@ func validate(cfg *Config) error {
 	if cfg.Limits.Rate.Burst <= 0 {
 		return fmt.Errorf("limits.rate.burst must be positive")
 	}
+	if cfg.Media.Enabled {
+		if cfg.Media.MaxDownloadBytes <= 0 || cfg.Media.MaxDownloadBytes > HardMaxDownloadBytes {
+			return fmt.Errorf("media.max_download_bytes must be between 1 and %d", HardMaxDownloadBytes)
+		}
+		if len(cfg.Media.AllowedMIMETypes) == 0 {
+			return fmt.Errorf("media.allowed_mime_types must not be empty")
+		}
+		for i, mimeType := range cfg.Media.AllowedMIMETypes {
+			if !isSafeMIMEPattern(mimeType) {
+				return fmt.Errorf("media.allowed_mime_types[%d] %q is not an exact lowercase MIME type", i, mimeType)
+			}
+		}
+		if cfg.Media.AllowDiskWrite {
+			if cfg.Media.MaxExplicitDownloadBytes < cfg.Media.MaxDownloadBytes || cfg.Media.MaxExplicitDownloadBytes > HardMaxExplicitDownloadBytes {
+				return fmt.Errorf("media.max_explicit_download_bytes must be between max_download_bytes and %d", HardMaxExplicitDownloadBytes)
+			}
+			if len(cfg.Media.AllowedDownloadDirs) == 0 {
+				return fmt.Errorf("media.allowed_download_dirs must not be empty when disk writes are enabled")
+			}
+			home, _ := os.UserHomeDir()
+			for i, dir := range cfg.Media.AllowedDownloadDirs {
+				clean := filepath.Clean(dir)
+				if !filepath.IsAbs(clean) || clean == string(filepath.Separator) || clean == filepath.Clean(home) {
+					return fmt.Errorf("media.allowed_download_dirs[%d] must be an absolute narrow subdirectory, not root or the home directory", i)
+				}
+			}
+		}
+	}
 	return nil
+}
+
+func isSafeMIMEPattern(value string) bool {
+	if value == "" || value != strings.ToLower(value) || strings.Count(value, "/") != 1 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || strings.ContainsRune("!#$&^_.+-/", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func expandTilde(path string) string {

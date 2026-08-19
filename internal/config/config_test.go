@@ -104,3 +104,37 @@ func TestPrepareSessionPath(t *testing.T) {
 		t.Fatalf("session file mode: %v %v", info, err)
 	}
 }
+
+func TestLoadMediaDefaultsAndDiskWritePolicy(t *testing.T) {
+	allowed := filepath.Join(t.TempDir(), "projects")
+	path := writeConfig(t, "telegram:\n  app_id: 1\n  api_hash: x\nacl:\n  folder_ids: [1]\nmedia:\n  enabled: true\n  allow_disk_write: true\n  allowed_download_dirs:\n    - "+allowed+"\n", 0600)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Media.MaxDownloadBytes != 10*1024*1024 {
+		t.Fatalf("unexpected default download limit: %d", cfg.Media.MaxDownloadBytes)
+	}
+	if cfg.Media.MaxExplicitDownloadBytes != 2*1024*1024*1024 {
+		t.Fatalf("unexpected explicit limit: %d", cfg.Media.MaxExplicitDownloadBytes)
+	}
+	if len(cfg.Media.AllowedMIMETypes) == 0 {
+		t.Fatal("default MIME allowlist was not applied")
+	}
+}
+
+func TestLoadRejectsBroadOrUnboundedMediaPolicy(t *testing.T) {
+	for name, media := range map[string]string{
+		"root directory":          "enabled: true\n  allow_disk_write: true\n  allowed_download_dirs: ['/']\n",
+		"wildcard mime":           "enabled: true\n  allowed_mime_types: ['image/*']\n",
+		"memory limit too high":   "enabled: true\n  max_download_bytes: 26214401\n",
+		"explicit limit too high": "enabled: true\n  allow_disk_write: true\n  max_explicit_download_bytes: 4294967297\n  allowed_download_dirs: ['/tmp/project']\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "telegram:\n  app_id: 1\n  api_hash: x\nacl:\n  folder_ids: [1]\nmedia:\n  " + media
+			if _, err := Load(writeConfig(t, body, 0600)); err == nil {
+				t.Fatal("expected policy rejection")
+			}
+		})
+	}
+}
